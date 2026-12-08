@@ -2,7 +2,7 @@ import { listCams, startCam, calibrate, control, head, state } from './camera.js
 import { Game } from './game.js';
 const $ = i => document.getElementById(i), $$ = s => [...document.querySelectorAll(s)];
 const ctl = () => state.calibrated ? control(+$('sens').value, $('mode').value, $('inv').checked) : null;
-const game = new Game($('cv'), { time: $('t'), speed: $('s'), bar: $('bar'), msg: $('msg') }, ctl);
+const game = new Game($('cv'), { time: $('t'), speed: $('s'), bar: $('bar'), msg: $('msg'), score: $('sc'), pen: $('pen') }, ctl);
 let camOn = false, step = 1, seen = 0, calibrating = false;
 
 function show(n) {

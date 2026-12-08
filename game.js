@@ -1,7 +1,8 @@
 // משחק מירוץ בפרספקטיבה תלת-ממדית מדומה
-export const CFG = { lap: 9000, max: 45, oncoming: true }; // oncoming:false מבטל רכבים ממול
+export const CFG = { lap: 9000, max: 45, oncoming: true, slow: true }; // oncoming/slow:false מבטלים רכבים ממול / רכבים לעקיפה
 const W = 960, H = 540, HZ = Math.round(H * 0.45), ZS = 30, SEG = 6;
 const curve = z => (2.4 * Math.sin(z / 260) + 1.6 * Math.sin(z / 110 + 1)) * Math.min(1, z / 300);
+const COLORS = ['#2f7de1', '#f2c230', '#34b36a', '#8e5bd6'];
 const hash = n => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
 
 export class Game {
@@ -14,7 +15,8 @@ export class Game {
     cv.addEventListener('pointerdown', () => { if (this.on && !this.run) this.go(); });
     this.reset();
   }
-  reset() { this.s = { pos: 0, px: 0.5, v: 0, t: 0, flash: 0, cars: [], next: 300, hd: 0, steer: 0 }; this.run = false; this.draw(); }
+  reset() { this.s = { pos: 0, px: 0.5, v: 0, t: 0, flash: 0, cars: [], next: 300, hd: 0, steer: 0, score: 0, wasOff: false, phase: 'o', phaseEnd: 700, slowOut: false };
+    this.run = false; if (this.ui.score) this.ui.score.textContent = 0; this.draw(); }
   start() { this.on = true; this.reset(); this.ui.msg.textContent = 'לחצו רווח או געו במסך כדי להתחיל'; }
   stop() { this.on = false; this.run = false; cancelAnimationFrame(this.raf); }
   go() {
@@ -33,21 +35,49 @@ export class Game {
     s.px += s.steer * dt * 1.7 * (0.3 + 0.7 * r) - curve(s.pos + 15) * r * dt * 0.1;
     s.px = Math.max(-1.8, Math.min(1.8, s.px));
     s.pos += s.v * dt; s.t += dt; s.hd += curve(s.pos + 15) * r * dt; s.flash = Math.max(0, s.flash - dt);
-    if (CFG.oncoming) {
-      if (s.pos > s.next && s.pos < CFG.lap - 300) {
-        s.cars.push({ z: s.pos + 900, px: -0.5 + (hash(s.pos) - 0.5) * 0.3 });
-        s.next = s.pos + 250 + hash(s.pos + 1) * 350;
-      }
-      for (const c of s.cars) {
-        c.z -= 25 * dt;
-        if (!c.hit && Math.abs(c.z - s.pos) < 1.5 && Math.abs(c.px - s.px) < 0.3) { c.hit = 1; s.v *= 0.2; s.flash = 0.5; }
-      }
-      s.cars = s.cars.filter(c => c.z > s.pos - 5);
-    }
+    const offNow = Math.abs(s.px) > 1.05;
+    if (offNow && !s.wasOff) this.note(-25);   // ירידה לשוליים
+    s.wasOff = offNow;
+    if (!offNow) s.score += s.v * dt / 5;       // נקודה על כל 5 יחידות נסיעה
+    this.traffic(dt);
     const u = this.ui;
     u.time.textContent = s.t.toFixed(1) + ' ש׳'; u.speed.textContent = Math.round(s.v * 3.2) + ' קמ״ש';
+    u.score.textContent = Math.round(s.score);
     u.bar.style.width = Math.min(100, s.pos / CFG.lap * 100) + '%';
-    if (s.pos >= CFG.lap) { this.run = false; u.msg.textContent = 'סיימתם! זמן: ' + s.t.toFixed(1) + ' שניות\nרווח או לחיצה: שוב'; }
+    if (s.pos >= CFG.lap) { this.run = false; u.msg.textContent = 'סיימתם!\nניקוד: ' + Math.round(s.score) + '   זמן: ' + s.t.toFixed(1) + ' שניות\nרווח או לחיצה: שוב'; }
+  }
+  note(n) {
+    const s = this.s, e = this.ui.pen; s.score = Math.max(0, s.score + n);
+    e.textContent = (n > 0 ? '+' : '−') + Math.abs(n); e.style.color = n > 0 ? '#8ff0b0' : '#ff9a9a';
+    e.style.transition = 'none'; e.style.opacity = 0.9; e.offsetWidth;
+    e.style.transition = 'opacity 1.6s'; e.style.opacity = 0;
+  }
+  // תנועה הוגנת: לסירוגין, או רכבים ממול, או רכב איטי בנתיב שלי לעקיפה. לעולם לא שניהם יחד
+  traffic(dt) {
+    const s = this.s, L = CFG.lap;
+    if (s.phase === 'o') {
+      if (CFG.oncoming && s.pos > s.next && s.pos < L - 300) {
+        s.cars.push({ k: 'o', z: s.pos + 900, px: -0.5 + (hash(s.pos) - 0.5) * 0.3 });
+        s.next = s.pos + 250 + hash(s.pos + 1) * 350;
+      }
+      if (s.pos > s.phaseEnd) s.phase = 'f';
+    } else if (!s.slowOut) {
+      if (!CFG.slow || s.pos > L - 800) { s.phase = 'o'; s.phaseEnd = 1e9; }
+      else if (!s.cars.some(c => c.k === 'o' && c.z > s.pos - 5)) {   // ממתינים שהנתיב ממול יתפנה לגמרי
+        s.cars.push({ k: 'f', z: s.pos + 700, px: 0.5 + (hash(s.pos) - 0.5) * 0.1, sp: 20 + hash(s.pos + 3) * 6, col: COLORS[Math.floor(hash(s.pos + 5) * 4)] });
+        s.slowOut = true;
+      }
+    } else if (!s.cars.some(c => c.k === 'f')) {
+      s.slowOut = false; s.phase = 'o'; s.phaseEnd = s.pos + 900 + hash(s.pos + 2) * 700; s.next = s.pos + 150;
+    }
+    for (const c of s.cars) {
+      c.z += (c.k === 'o' ? -25 : c.sp) * dt;
+      const d = c.z - s.pos, close = Math.abs(d) < 1.8 || (c.d !== undefined && c.d * d < 0);
+      if (!c.hit && close && Math.abs(c.px - s.px) < 0.3) { c.hit = 1; s.v *= 0.2; s.flash = 0.5; this.note(-100); }
+      if (c.k === 'f' && !c.hit && !c.pass && d < -3) { c.pass = 1; this.note(20); }   // בונוס עקיפה
+      c.d = d;
+    }
+    s.cars = s.cars.filter(c => c.z > s.pos - 5 && c.z < s.pos + 1300);
   }
   proj(z) {
     const p = ZS / (z - this.s.pos);
@@ -94,9 +124,16 @@ export class Game {
         c.fillStyle = '#44bb6c'; c.beginPath(); c.arc(sx - r * .3, o.y - r * 1.8, r * .6, 0, 7); c.fill();
       }
     }
-    for (const q of s.cars) {
+    for (const q of [...s.cars].sort((a, b) => b.z - a.z)) {
       const o = this.proj(q.z); if (!o) continue;
       const cw = o.w * .28, sx = o.x0 + q.px * o.w, y = o.y;
+      if (q.k === 'f') {
+        c.fillStyle = '#111'; c.fillRect(sx - cw * .55, y - cw * .2, cw * .18, cw * .22); c.fillRect(sx + cw * .37, y - cw * .2, cw * .18, cw * .22);
+        c.fillStyle = q.col; c.beginPath(); c.roundRect(sx - cw / 2, y - cw * .62, cw, cw * .6, cw * .1); c.fill();
+        c.fillStyle = '#1d2b4a'; c.fillRect(sx - cw * .36, y - cw * .58, cw * .72, cw * .2);
+        c.fillStyle = '#ff2d2d'; c.fillRect(sx - cw * .45, y - cw * .3, cw * .2, cw * .1); c.fillRect(sx + cw * .25, y - cw * .3, cw * .2, cw * .1);
+        continue;
+      }
       c.fillStyle = '#111'; c.fillRect(sx - cw * .55, y - cw * .2, cw * .18, cw * .22); c.fillRect(sx + cw * .37, y - cw * .2, cw * .18, cw * .22);
       c.fillStyle = '#d62839'; c.beginPath(); c.roundRect(sx - cw / 2, y - cw * .62, cw, cw * .6, cw * .1); c.fill();
       c.fillStyle = '#1d2b4a'; c.fillRect(sx - cw * .36, y - cw * .58, cw * .72, cw * .2);
